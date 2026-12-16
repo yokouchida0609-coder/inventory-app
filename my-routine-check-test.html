@@ -179,7 +179,8 @@ function uid(p){return p+'_'+Date.now().toString(36)+Math.random().toString(36).
 function esc(s){return String(s==null?'':s).replace(/[&<>"']/g,function(c){return{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]})}
 function toLocalDateStr(d){return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0')}
 function mondayStr(d){var x=new Date(d);var day=(x.getDay()+6)%7;x.setDate(x.getDate()-day);return toLocalDateStr(x)}
-function periodKey(reset,date){var d=date||new Date();if(reset==='daily')return toLocalDateStr(d);if(reset==='weekly')return 'W'+mondayStr(d);if(reset==='monthly')return 'M'+d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0');if(reset==='yearly')return 'Y'+d.getFullYear();return 'always'}
+function effectiveNow(){return new Date(Date.now()-2*60*60*1000)}
+function periodKey(reset,date){var d=date||effectiveNow();if(reset==='daily')return toLocalDateStr(d);if(reset==='weekly')return 'W'+mondayStr(d);if(reset==='monthly')return 'M'+d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0');if(reset==='yearly')return 'Y'+d.getFullYear();return 'always'}
 function defaultData(){return seedData()}
 function seedData(){return JSON.parse(JSON.stringify(SEED_DATA))}
 function loadData(){try{var raw=localStorage.getItem(STORE_KEY);if(!raw)return defaultData();var d=JSON.parse(raw);if(!d||!Array.isArray(d.categories)||!Array.isArray(d.tasks))return defaultData();d.checked=d.checked||{};d.history=d.history||{};return d}catch(e){return defaultData()}}
@@ -188,7 +189,7 @@ var data=loadData();
 function catById(id){return data.categories.find(function(c){return c.id===id})}
 function isDone(task){var cat=catById(task.categoryId);if(!cat)return false;return data.checked[task.id]===periodKey(cat.reset)}
 function reportTasks(){var daily=data.tasks.filter(function(t){var c=catById(t.categoryId);return c&&c.reset==='daily'});return daily.length?daily:data.tasks}
-function updateTodayHistory(){var list=reportTasks();var today=toLocalDateStr(new Date());var per={},names={};var done=0;list.forEach(function(t){var d=isDone(t);per[t.id]=d;names[t.id]=t.name;if(d)done++});data.history[today]={total:list.length,done:done,per:per,names:names};var keys=Object.keys(data.history).sort();if(keys.length>90)keys.slice(0,keys.length-90).forEach(function(k){delete data.history[k]})}
+function updateTodayHistory(){var list=reportTasks();var today=toLocalDateStr(effectiveNow());var per={},names={};var done=0;list.forEach(function(t){var d=isDone(t);per[t.id]=d;names[t.id]=t.name;if(d)done++});data.history[today]={total:list.length,done:done,per:per,names:names};var keys=Object.keys(data.history).sort();if(keys.length>90)keys.slice(0,keys.length-90).forEach(function(k){delete data.history[k]})}
 </script>
 <script>
 var taskSortables={},catSortable=null;
@@ -298,7 +299,7 @@ var reportPeriod=7;var DAY_NAMES=['日','月','火','水','木','金','土'];
 function setReportPeriod(days,btn){reportPeriod=days;document.querySelectorAll('.report-period-btn').forEach(function(b){b.classList.remove('active')});btn.classList.add('active');renderReport()}
 function renderReport(){
   var el=document.getElementById('report-content');if(!el)return;
-  var today=new Date();var days=[];
+  var today=effectiveNow();var days=[];
   for(var i=reportPeriod-1;i>=0;i--){var d=new Date(today);d.setDate(d.getDate()-i);days.push(toLocalDateStr(d))}
   var recorded=days.filter(function(d){return data.history[d]&&data.history[d].total>0});
   if(!recorded.length){el.innerHTML='<div class="report-empty">📊 まだデータがありません<br>タスクをチェックすると記録が溜まります</div>';return}
