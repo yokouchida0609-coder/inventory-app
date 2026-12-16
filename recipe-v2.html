@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>わが家のレシピメモ</title>
+<title>レシピ</title>
 <style>
   * { box-sizing: border-box; margin: 0; padding: 0; }
   body { font-family: 'Segoe UI', sans-serif; background: #f5f5f5; color: #333; }
@@ -82,6 +82,14 @@
     margin-top: 6px; font-size: 0.8rem; background: none; border: none;
     color: #f44336; cursor: pointer;
   }
+
+  .url-row { display: flex; align-items: center; gap: 10px; margin-top: 8px; flex-wrap: wrap; }
+  .url-row button {
+    background: white; border: 1px solid #ff7043; color: #e64a19;
+    border-radius: 6px; padding: 6px 12px; cursor: pointer; font-size: 0.85rem;
+  }
+  .url-row button:disabled { opacity: 0.5; cursor: wait; }
+  #title-status { font-size: 0.8rem; color: #999; }
 
   .btn-add {
     width: 100%;
@@ -221,7 +229,7 @@
 <body>
 
 <header>
-  <h1>🍽️ わが家のレシピメモ</h1>
+  <h1>🍽️ レシピ</h1>
 </header>
 
 <div class="container">
@@ -236,11 +244,15 @@
       <button type="button" class="cat-btn" id="cat-btn-want" onclick="setFormCat('want')">👩‍🍳 作りたい</button>
     </div>
 
-    <label>料理名 *</label>
-    <input type="text" id="dish-name" placeholder="例：鶏むね肉のガーリックソテー">
-
-    <label>レシピURL（任意）</label>
+    <label>レシピURL *</label>
     <input type="url" id="recipe-url" placeholder="https://...">
+    <div class="url-row">
+      <button type="button" id="fetch-title-btn" onclick="fetchTitle(true)">URLからレシピ名を取得</button>
+      <span id="title-status"></span>
+    </div>
+
+    <label>料理名（任意）</label>
+    <input type="text" id="dish-name" placeholder="空でもOK。URLを入れると自動で入ります">
 
     <div id="comment-field">
       <label>コメント（任意）</label>
@@ -464,6 +476,90 @@ function updateTabs() {
   tw.className = 'tab-btn' + (currentTab === 'want' ? ' active-want' : '');
 }
 
+// ===== URLからレシピ名を自動で入れる =====
+let lastFetchedUrl = '';
+
+function setTitleStatus(t) {
+  document.getElementById('title-status').textContent = t;
+}
+function decodeHtml(s) {
+  const ta = document.createElement('textarea');
+  ta.innerHTML = s;
+  return ta.value;
+}
+function cleanTitle(t) {
+  if (!t) return '';
+  t = decodeHtml(String(t)).replace(/\s+/g, ' ').trim();
+  t = t.replace(/【[^】]*】/g, '').replace(/〖[^〗]*〗/g, '').trim();
+  t = t.split('｜')[0].split(' | ')[0].trim();
+  t = t.replace(/\s+by\s+.*$/i, '').trim();
+  t = t.replace(/簡単おいしいみんなのレシピが.*$/, '').trim();
+  t = t.replace(/\s*[-\u2212\u2013\u2014]\s*(Wikipedia|クックパッド|楽天レシピ).*$/, '').trim();
+  t = t.replace(/のレシピ・作り方$/, '').replace(/レシピ・作り方$/, '').trim();
+  return t;
+}
+
+async function fetchTitle(manual) {
+  const urlEl = document.getElementById('recipe-url');
+  const nameEl = document.getElementById('dish-name');
+  const url = urlEl.value.trim();
+  if (!url || !/^https?:\/\//i.test(url)) {
+    if (manual) setTitleStatus('URLを先に入力してください');
+    return;
+  }
+  if (!manual && nameEl.value.trim()) return; // 自動のときは入力済みの名前を上書きしない
+  if (url === lastFetchedUrl && nameEl.value.trim()) return;
+
+  const btn = document.getElementById('fetch-title-btn');
+  btn.disabled = true;
+  btn.textContent = '取得中...';
+  setTitleStatus('');
+
+  let title = '';
+  // 1) ページ読み取りサービス（クックパッド等でも取得しやすい）
+  try {
+    const r = await fetch('https://r.jina.ai/' + url, { signal: AbortSignal.timeout(25000) });
+    if (r.ok) {
+      const txt = await r.text();
+      const m = txt.match(/^Title:\s*(.+)$/m);
+      if (m) title = m[1];
+    }
+  } catch (e) { /* 次の方法を試す */ }
+  // 2) リンク情報サービス
+  if (!title) {
+    try {
+      const r = await fetch('https://api.microlink.io?url=' + encodeURIComponent(url), { signal: AbortSignal.timeout(15000) });
+      const j = await r.json();
+      if (j && j.data && j.data.title) title = j.data.title;
+    } catch (e) { /* 次の方法を試す */ }
+  }
+  // 3) ページのHTMLからタイトルを読む
+  if (!title) {
+    try {
+      const r = await fetch('https://api.allorigins.win/raw?url=' + encodeURIComponent(url), { signal: AbortSignal.timeout(15000) });
+      const h = await r.text();
+      const m = h.match(/property=["']og:title["'][^>]*content=["']([^"']+)["']/i)
+        || h.match(/content=["']([^"']+)["'][^>]*property=["']og:title["']/i)
+        || h.match(/<title[^>]*>([^<]+)<\/title>/i);
+      if (m) title = m[1];
+    } catch (e) { /* 取得できない場合は手入力してもらう */ }
+  }
+
+  btn.disabled = false;
+  btn.textContent = 'URLからレシピ名を取得';
+  title = cleanTitle(title || '');
+  if (title) {
+    lastFetchedUrl = url;
+    nameEl.value = title;
+    setTitleStatus('レシピ名を入れました');
+  } else {
+    setTitleStatus('取得できませんでした（料理名は空でも登録できます）');
+  }
+}
+
+document.getElementById('recipe-url').addEventListener('change', () => fetchTitle(false));
+document.getElementById('recipe-url').addEventListener('paste', () => setTimeout(() => fetchTitle(false), 100));
+
 // ===== 画像の選択（自動で圧縮する） =====
 document.getElementById('file-input').addEventListener('change', function(e) {
   const file = e.target.files[0];
@@ -515,9 +611,9 @@ function clearImage() {
 
 // ===== 追加 =====
 async function addRecipe() {
-  const name = document.getElementById('dish-name').value.trim();
-  if (!name) { alert('料理名を入力してください！'); return; }
   const url = document.getElementById('recipe-url').value.trim();
+  if (!url) { alert('レシピURLを入力してください！'); document.getElementById('recipe-url').focus(); return; }
+  const name = document.getElementById('dish-name').value.trim();
   const comment = (formCat === 'yummy') ? document.getElementById('dish-comment').value.trim() : '';
 
   const btn = document.querySelector('.btn-add');
@@ -564,6 +660,8 @@ async function addRecipe() {
   document.getElementById('dish-name').value = '';
   document.getElementById('recipe-url').value = '';
   document.getElementById('dish-comment').value = '';
+  lastFetchedUrl = '';
+  setTitleStatus('');
   clearImage();
   btn.textContent = '追加する';
   btn.disabled = false;
@@ -605,7 +703,6 @@ function startEdit(id) {
 async function saveEdit(id) {
   const input = document.getElementById('edit-input-' + id);
   const newName = input.value.trim();
-  if (!newName) return;
   input.disabled = true;
   try {
     const params = new URLSearchParams({ action: 'edit', id, name: newName });
@@ -684,7 +781,7 @@ function renderList() {
       }
       <div class="recipe-info">
         <div id="title-wrap-${r.id}">
-          <h3 style="display:flex;align-items:center;gap:6px">${escHtml(r.name)} <button onclick="startEdit(${r.id})" style="background:none;border:none;cursor:pointer;font-size:0.9rem;padding:0">✏️</button></h3>
+          <h3 style="display:flex;align-items:center;gap:6px">${escHtml(r.name || '（料理名なし）')} <button onclick="startEdit(${r.id})" style="background:none;border:none;cursor:pointer;font-size:0.9rem;padding:0">✏️</button></h3>
         </div>
         ${r.url ? `<a href="${escHtml(r.url)}" target="_blank" rel="noopener">🔗 レシピを見る</a>` : ''}
         <div class="recipe-date">${escHtml(getDate(r))}</div>
